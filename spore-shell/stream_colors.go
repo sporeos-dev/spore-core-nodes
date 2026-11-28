@@ -4,14 +4,21 @@
 package main
 
 var streamPalette = [...]string{
-	"\033[91m", "\033[92m", "\033[93m", "\033[94m", "\033[95m", "\033[96m",
+	"\033[38;5;159m", // light cyan
+	"\033[38;5;218m", // light pink
+	"\033[38;5;229m", // light yellow
+	"\033[38;5;157m", // light green
+	"\033[38;5;223m", // light orange
+	"\033[38;5;183m", // light purple
 }
 
 type streamColor struct {
-	key     streamKey
-	color   string
-	pending string
-	active  bool
+	key       streamKey
+	color     string
+	pending   string
+	active    bool
+	closed    bool
+	announced bool
 }
 
 type streamColors struct {

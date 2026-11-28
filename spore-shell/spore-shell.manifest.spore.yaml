@@ -18,7 +18,7 @@ roles:
   - stream
 
 api: 
-  - name: confirm
+  - name: io.confirm
     description: Confirm an action with the user.
     risk: standard
     usage:

@@ -47,15 +47,15 @@ func TestStreamChunksKeepPromptAndFinalResponse(t *testing.T) {
 	}
 	prompt := "[p]>: typing\033[3D"
 	printStreamChunk("h", "output", "Hel")
-	check("\r\033[K  [stream] ~h output\r\nHel\r\n" + prompt)
+	check("\r\033[K  [stream] ~h output\r\n    Hel\r\n" + prompt)
 	printStreamChunk("h", "output", "lo\n")
-	check("\r\033[Klo\r\n" + prompt)
+	check("\r\033[K    lo\r\n" + prompt)
 	printStreamChunk("other", "output", "next")
-	check("\r\033[K  [stream] ~other output\r\nnext\r\n" + prompt)
+	check("\r\033[K  [stream] ~other output\r\n    next\r\n" + prompt)
 	printAbovePrompt("notice")
 	check("\r\033[Knotice\r\n" + prompt)
 	printStreamChunk("h", "output", "again")
-	check("\r\033[K  [stream] ~h output\r\nagain\r\n" + prompt)
+	check("\r\033[K  [stream] ~h output\r\n    again\r\n" + prompt)
 
 	resp := response.New("alias.run", "h").WithFlag("ok").WithArg("output", "Hello\nagain")
 	printResponse(resp, nil)
@@ -103,7 +103,7 @@ func TestStreamChunksPreserveSplitBytesAndCRLF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "\r\033[K  [stream] ~h output\r\né\r\r\n> " +
+	want := "\r\033[K  [stream] ~h output\r\n    é\r\r\n> " +
 		"\r\033[K\r\n> "
 	if string(got) != want {
 		t.Fatalf("output = %q, want %q", got, want)
@@ -133,8 +133,56 @@ func TestIncompleteUTF8IsFlushedOnCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "\r\033[K  [stream] ~h output\r\n�\r\n"
+	want := "\r\033[K  [stream] ~h output\r\n    �\r\n"
 	if string(got) != want {
 		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+func TestStreamLifecyclePrintsColoredCompletion(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	streamDisplay = streamColors{}
+	waitingForInput = false
+	t.Cleanup(func() {
+		os.Stdout = old
+		r.Close()
+		w.Close()
+		streamDisplay = streamColors{}
+		streamAtPrompt = false
+	})
+
+	openStreamField("shell-04", "output")
+	printStreamChunk("shell-04", "output", "chunk\n")
+	closeStreamField("shell-04", "output")
+	slot := streamDisplay.find(streamKey{"shell-04", "output"})
+	if slot == nil || !slot.closed {
+		t.Fatal("closed stream was not retained for completion")
+	}
+	color := slot.color
+	finishStream("shell-04", "complete")
+
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := string(got)
+	if !strings.Contains(output, "  [stream] ~shell-04 output") ||
+		!strings.Contains(output, "    chunk") ||
+		!strings.Contains(output, "  [stream] ~shell-04 output complete") {
+		t.Fatalf("stream lifecycle output = %q", output)
+	}
+	if color == "" {
+		t.Fatal("stream did not receive a color")
+	}
+	if streamDisplay.find(streamKey{"shell-04", "output"}) != nil {
+		t.Fatal("completed stream was not released")
 	}
 }

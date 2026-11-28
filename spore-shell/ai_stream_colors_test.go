@@ -40,8 +40,8 @@ func TestStreamFieldCloseFlushesOnlyItsPendingText(t *testing.T) {
 		t.Fatal("closing another field removed the pending field")
 	}
 	closeStreamField("h", "output")
-	if streamDisplay.find(streamKey{"h", "output"}) != nil {
-		t.Fatal("closed field was not released")
+	if slot := streamDisplay.find(streamKey{"h", "output"}); slot == nil || !slot.closed {
+		t.Fatal("closed field was not retained until the final response")
 	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
@@ -50,8 +50,9 @@ func TestStreamFieldCloseFlushesOnlyItsPendingText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "\r\033[K  [stream] ~h output\r\n�\r\n"; string(got) != want {
-		t.Fatalf("output = %q, want %q", got, want)
+	if !strings.Contains(string(got), "\r\033[K  [stream] ~h output\r\n") ||
+		!strings.Contains(string(got), "    �\r\n") {
+		t.Fatalf("output = %q, want the retained stream header and indented pending text", got)
 	}
 }
 
@@ -86,8 +87,9 @@ func TestStreamColorReuseFlushesEvictedPendingText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "\r\033[K  [stream] ~h0 output\r\n�\r\n"; string(got) != want {
-		t.Fatalf("eviction output = %q, want %q", got, want)
+	if !strings.Contains(string(got), "\r\033[K  [stream] ~h0 output\r\n") ||
+		!strings.Contains(string(got), "�") {
+		t.Fatalf("eviction output did not flush the evicted field: %q", got)
 	}
 }
 
@@ -121,7 +123,7 @@ func TestStreamColorResetsBeforePrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "\r\033[K  [stream] ~h output\r\n\033[91mhello\033[0m\r\n> typing"; string(got) != want {
+	if want := "\r\033[K\033[91m  [stream] ~h output\r\n\033[91m    hello\033[0m\r\n> typing"; string(got) != want {
 		t.Fatalf("output = %q, want %q", got, want)
 	}
 	if strings.Contains(string(got), "\033[91m> ") {

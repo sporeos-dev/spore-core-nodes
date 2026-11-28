@@ -156,20 +156,38 @@ func printStreamText(key streamKey, text, color string, colored bool) {
 	var output strings.Builder
 	output.WriteString("\r\033[K")
 	continuing := waitingForInput && streamAtPrompt && streamHandle == key.handle && streamField == key.field
-	if !continuing {
+	announced := false
+	if slot := streamDisplay.find(key); slot != nil {
+		announced = slot.announced
+	}
+	if !continuing && !announced {
+		if colored {
+			output.WriteString(color)
+		}
 		fmt.Fprintf(&output, "  [stream] ~%s %s\r\n", key.handle, key.field)
 	}
 	if colored {
 		output.WriteString(color)
 	}
+	var chunk strings.Builder
+	if !(continuing && strings.HasPrefix(text, "\n")) {
+		chunk.WriteString("    ")
+	}
 	lastCR := false
 	for i := 0; i < len(text); i++ {
 		if text[i] == '\n' && !lastCR {
-			output.WriteByte('\r')
+			chunk.WriteString("\r\n    ")
+			lastCR = false
+			continue
 		}
-		output.WriteByte(text[i])
+		chunk.WriteByte(text[i])
 		lastCR = text[i] == '\r'
 	}
+	formatted := chunk.String()
+	if strings.HasSuffix(text, "\n") {
+		formatted = strings.TrimSuffix(formatted, "    ")
+	}
+	output.WriteString(formatted)
 	if colored {
 		output.WriteString("\033[0m")
 	}
@@ -200,22 +218,52 @@ func printStreamText(key streamKey, text, color string, colored bool) {
 func openStreamField(handle, field string) {
 	outputMutex.Lock()
 	defer outputMutex.Unlock()
-	_, evicted := streamDisplay.open(streamKey{handle, field})
+	key := streamKey{handle, field}
+	slot, evicted := streamDisplay.open(key)
 	if evicted.pending != "" {
 		printStreamText(evicted.key, strings.ToValidUTF8(evicted.pending, "\xef\xbf\xbd"), evicted.color, term.IsTerminal(int(os.Stdout.Fd())))
 	}
+	printStreamHeader(key, slot.color, term.IsTerminal(int(os.Stdout.Fd())))
+	slot.announced = true
 }
 
 func closeStreamField(handle, field string) {
 	outputMutex.Lock()
 	defer outputMutex.Unlock()
 	key := streamKey{handle, field}
-	closed := streamDisplay.close(key)
-	if closed.pending != "" {
-		printStreamText(key, strings.ToValidUTF8(closed.pending, "\xef\xbf\xbd"), closed.color, term.IsTerminal(int(os.Stdout.Fd())))
+	if slot := streamDisplay.find(key); slot != nil {
+		slot.closed = true
+		if slot.pending != "" {
+			printStreamText(key, strings.ToValidUTF8(slot.pending, "\xef\xbf\xbd"), slot.color, term.IsTerminal(int(os.Stdout.Fd())))
+			slot.pending = ""
+		}
 	}
 	if streamAtPrompt && streamHandle == handle && streamField == field {
 		streamAtPrompt = false
+	}
+}
+
+func printStreamHeader(key streamKey, color string, colored bool) {
+	var output strings.Builder
+	output.WriteString("\r\033[K")
+	if colored {
+		output.WriteString(color)
+	}
+	fmt.Fprintf(&output, "  [stream] ~%s %s\r\n", key.handle, key.field)
+	if colored {
+		output.WriteString("\033[0m")
+	}
+	if waitingForInput {
+		streamAtPrompt = true
+		streamHandle, streamField = key.handle, key.field
+		output.WriteString(currentPrompt)
+		output.WriteString(string(inputBuf))
+		if back := len(inputBuf) - inputCursor; back > 0 {
+			fmt.Fprintf(&output, "\033[%dD", back)
+		}
+	}
+	if _, err := fmt.Fprint(os.Stdout, output.String()); err != nil {
+		fmt.Fprintln(os.Stderr, "stream output failed:", err)
 	}
 }
 
@@ -231,6 +279,45 @@ func finishStreamChunks(handle string) {
 	}
 	if handle == "" {
 		streamDisplay = streamColors{}
+		streamAtPrompt = false
+	}
+}
+
+func finishStream(handle, status string) {
+	outputMutex.Lock()
+	defer outputMutex.Unlock()
+	colored := term.IsTerminal(int(os.Stdout.Fd()))
+	for i := range streamDisplay.slots {
+		slot := &streamDisplay.slots[i]
+		if !slot.active || slot.key.handle != handle {
+			continue
+		}
+		if slot.pending != "" {
+			printStreamText(slot.key, strings.ToValidUTF8(slot.pending, "\xef\xbf\xbd"), slot.color, colored)
+			slot.pending = ""
+		}
+		var output strings.Builder
+		output.WriteString("\r\033[K")
+		if colored {
+			output.WriteString(slot.color)
+		}
+		fmt.Fprintf(&output, "  [stream] ~%s %s %s\r\n", slot.key.handle, slot.key.field, status)
+		if colored {
+			output.WriteString("\033[0m")
+		}
+		if waitingForInput {
+			output.WriteString(currentPrompt)
+			output.WriteString(string(inputBuf))
+			if back := len(inputBuf) - inputCursor; back > 0 {
+				fmt.Fprintf(&output, "\033[%dD", back)
+			}
+		}
+		if _, err := fmt.Fprint(os.Stdout, output.String()); err != nil {
+			fmt.Fprintln(os.Stderr, "stream output failed:", err)
+		}
+		*slot = streamColor{}
+	}
+	if streamAtPrompt && streamHandle == handle {
 		streamAtPrompt = false
 	}
 }
@@ -1207,8 +1294,14 @@ func main() {
 	client.OnResponse(func(resp *response.Response, rerr *response.ResponseError) {
 		if rerr != nil {
 			finishStreamChunks(rerr.Handle())
+			finishStream(rerr.Handle(), "error")
 		} else if resp != nil {
 			finishStreamChunks(resp.Handle())
+			if resp.Flag("ok") {
+				finishStream(resp.Handle(), "complete")
+			} else if resp.Flag("cancelled") {
+				finishStream(resp.Handle(), "cancelled")
+			}
 		}
 		printResponse(resp, rerr)
 	})

@@ -22,8 +22,9 @@ func TestPrintStreamChunkWritesImmediatelyWithoutSeparators(t *testing.T) {
 		w.Close()
 	})
 
+	output := streamOutput{writer: os.Stdout}
 	for _, chunk := range []string{"Hello", " world\n", "  \xc3", "\xa9"} {
-		if err := printStreamChunk(chunk); err != nil {
+		if err := output.chunk(streamKey{"h", "output"}, chunk); err != nil {
 			t.Fatal(err)
 		}
 		got := make([]byte, len(chunk))
@@ -50,7 +51,8 @@ func TestPrintStreamChunkReportsWriteFailure(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := printStreamChunk("output"); err == nil {
+	output := streamOutput{writer: os.Stdout}
+	if err := output.chunk(streamKey{"h", "output"}, "output"); err == nil {
 		t.Fatal("expected a write error")
 	}
 }

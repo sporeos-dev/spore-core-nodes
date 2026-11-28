@@ -15,6 +15,7 @@ launch: lazy
 
 roles:
   - io
+  - stream
 
 api: []
 topics: []

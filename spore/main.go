@@ -17,6 +17,7 @@ import (
 
 	spore "github.com/sporeos-dev/spore-client-libs/spore_go"
 	"github.com/sporeos-dev/spore-client-libs/spore_go/response"
+	"golang.org/x/term"
 )
 
 const appId = "dev.sporeos.spore"
@@ -78,13 +79,30 @@ func main() {
 	defer client.Disconnect()
 
 	isErr := false
-	if client.OnStream(func(stream *spore.ResponseStream) {
-		if err := printStreamChunk(stream.Text()); err != nil {
+	streams := streamOutput{writer: os.Stdout, color: term.IsTerminal(int(os.Stdout.Fd()))}
+	reportStreamError := func(err error) {
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "stream output failed:", err)
 			isErr = true
 		}
+	}
+	if client.OnStreamOpen(func(stream spore.IStreamOpen) {
+		_, err := streams.open(streamKey{stream.Handle(), stream.Field()})
+		reportStreamError(err)
+	}) == nil {
+		fmt.Fprintln(os.Stderr, "failed to register stream open handler")
+		os.Exit(1)
+	}
+	if client.OnStream(func(stream spore.IStream) {
+		reportStreamError(streams.chunk(streamKey{stream.Handle(), stream.Field()}, stream.Text()))
 	}) == nil {
 		fmt.Fprintln(os.Stderr, "failed to register stream handler")
+		os.Exit(1)
+	}
+	if client.OnStreamClose(func(stream spore.IStreamClose) {
+		reportStreamError(streams.close(streamKey{stream.Handle(), stream.Field()}))
+	}) == nil {
+		fmt.Fprintln(os.Stderr, "failed to register stream close handler")
 		os.Exit(1)
 	}
 	client.OnResponse(func(resp *response.Response, rerr *response.ResponseError) {
@@ -102,15 +120,11 @@ func main() {
 	}
 
 	client.Listen()
+	reportStreamError(streams.finish())
 
 	if isErr {
 		os.Exit(1)
 	}
-}
-
-func printStreamChunk(text string) error {
-	_, err := fmt.Fprint(os.Stdout, text)
-	return err
 }
 
 // printHelp prints usage information for the spore tool.

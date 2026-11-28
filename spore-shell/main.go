@@ -51,7 +51,7 @@ type streamKey struct {
 	field  string
 }
 
-var streamIncomplete = make(map[streamKey]string)
+var streamDisplay streamColors
 
 // history stores previously entered non-empty commands.
 var history []string
@@ -131,11 +131,15 @@ func printStreamChunk(handle, field, text string) {
 	defer outputMutex.Unlock()
 
 	key := streamKey{handle, field}
-	text = streamIncomplete[key] + text
-	delete(streamIncomplete, key)
+	slot, evicted := streamDisplay.open(key)
+	if evicted.pending != "" {
+		printStreamText(evicted.key, strings.ToValidUTF8(evicted.pending, "\xef\xbf\xbd"), evicted.color, term.IsTerminal(int(os.Stdout.Fd())))
+	}
+	text = slot.pending + text
+	slot.pending = ""
 	for i := 0; i < len(text); {
 		if !utf8.FullRuneInString(text[i:]) {
-			streamIncomplete[key] = text[i:]
+			slot.pending = text[i:]
 			text = text[:i]
 			break
 		}
@@ -145,12 +149,18 @@ func printStreamChunk(handle, field, text string) {
 	if text == "" {
 		return
 	}
+	printStreamText(key, text, slot.color, term.IsTerminal(int(os.Stdout.Fd())))
+}
 
+func printStreamText(key streamKey, text, color string, colored bool) {
 	var output strings.Builder
 	output.WriteString("\r\033[K")
-	continuing := waitingForInput && streamAtPrompt && streamHandle == handle && streamField == field
+	continuing := waitingForInput && streamAtPrompt && streamHandle == key.handle && streamField == key.field
 	if !continuing {
-		fmt.Fprintf(&output, "  [stream] ~%s %s\r\n", handle, field)
+		fmt.Fprintf(&output, "  [stream] ~%s %s\r\n", key.handle, key.field)
+	}
+	if colored {
+		output.WriteString(color)
 	}
 	lastCR := false
 	for i := 0; i < len(text); i++ {
@@ -160,10 +170,13 @@ func printStreamChunk(handle, field, text string) {
 		output.WriteByte(text[i])
 		lastCR = text[i] == '\r'
 	}
+	if colored {
+		output.WriteString("\033[0m")
+	}
 
 	if waitingForInput {
 		streamAtPrompt = true
-		streamHandle, streamField = handle, field
+		streamHandle, streamField = key.handle, key.field
 		if !strings.HasSuffix(text, "\n") {
 			output.WriteString("\r\n")
 		}
@@ -184,18 +197,41 @@ func printStreamChunk(handle, field, text string) {
 	}
 }
 
+func openStreamField(handle, field string) {
+	outputMutex.Lock()
+	defer outputMutex.Unlock()
+	_, evicted := streamDisplay.open(streamKey{handle, field})
+	if evicted.pending != "" {
+		printStreamText(evicted.key, strings.ToValidUTF8(evicted.pending, "\xef\xbf\xbd"), evicted.color, term.IsTerminal(int(os.Stdout.Fd())))
+	}
+}
+
+func closeStreamField(handle, field string) {
+	outputMutex.Lock()
+	defer outputMutex.Unlock()
+	key := streamKey{handle, field}
+	closed := streamDisplay.close(key)
+	if closed.pending != "" {
+		printStreamText(key, strings.ToValidUTF8(closed.pending, "\xef\xbf\xbd"), closed.color, term.IsTerminal(int(os.Stdout.Fd())))
+	}
+	if streamAtPrompt && streamHandle == handle && streamField == field {
+		streamAtPrompt = false
+	}
+}
+
 func finishStreamChunks(handle string) {
 	outputMutex.Lock()
-	pending := make(map[streamKey]string)
-	for key, text := range streamIncomplete {
-		if handle == "" || key.handle == handle {
-			pending[key] = text
-			delete(streamIncomplete, key)
+	defer outputMutex.Unlock()
+	for i := range streamDisplay.slots {
+		slot := &streamDisplay.slots[i]
+		if slot.active && slot.pending != "" && (handle == "" || slot.key.handle == handle) {
+			printStreamText(slot.key, strings.ToValidUTF8(slot.pending, "\xef\xbf\xbd"), slot.color, term.IsTerminal(int(os.Stdout.Fd())))
+			slot.pending = ""
 		}
 	}
-	outputMutex.Unlock()
-	for key, text := range pending {
-		printStreamChunk(key.handle, key.field, strings.ToValidUTF8(text, "\xef\xbf\xbd"))
+	if handle == "" {
+		streamDisplay = streamColors{}
+		streamAtPrompt = false
 	}
 }
 
@@ -1149,10 +1185,22 @@ func main() {
 		handleIncomingRequest(r)
 	})
 
-	if client.OnStream(func(stream *spore.ResponseStream) {
+	if client.OnStreamOpen(func(stream spore.IStreamOpen) {
+		openStreamField(stream.Handle(), stream.Field())
+	}) == nil {
+		printLine("Failed to register stream open handler.")
+		os.Exit(1)
+	}
+	if client.OnStream(func(stream spore.IStream) {
 		printStreamChunk(stream.Handle(), stream.Field(), stream.Text())
 	}) == nil {
 		printLine("Failed to register stream handler.")
+		os.Exit(1)
+	}
+	if client.OnStreamClose(func(stream spore.IStreamClose) {
+		closeStreamField(stream.Handle(), stream.Field())
+	}) == nil {
+		printLine("Failed to register stream close handler.")
 		os.Exit(1)
 	}
 

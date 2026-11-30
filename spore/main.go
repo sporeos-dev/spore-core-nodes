@@ -52,10 +52,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	metadata := ""
 	// append working directory
 	cwd, err := os.Getwd()
 	if err == nil {
-		cmd += " cwd=" + strconv.Quote(cwd)
+		metadata += "cwd=" + strconv.Quote(cwd)
 	}
 
 	// Auto-generate a handle if none was supplied.
@@ -67,7 +68,13 @@ func main() {
 		}
 	}
 	if !hasHandle {
-		cmd = cmd + fmt.Sprintf(" ~s%04x", rand.Intn(0x10000))
+		if metadata != "" {
+			metadata += " "
+		}
+		metadata += fmt.Sprintf("~s%04x", rand.Intn(0x10000))
+	}
+	if metadata != "" {
+		cmd = appendPipelineMetadata(cmd, metadata)
 	}
 
 	client := spore.New(appId).WithDefaultErrorHandler()

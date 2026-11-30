@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	spore "github.com/sporeos-dev/spore-client-libs/spore_go"
+	"github.com/sporeos-dev/spore-client-libs/spore_go/request"
 	"github.com/sporeos-dev/spore-client-libs/spore_go/response"
 	"golang.org/x/term"
 )
@@ -86,6 +88,23 @@ func main() {
 	defer client.Disconnect()
 
 	isErr := false
+	confirmationInput := bufio.NewReader(os.Stdin)
+	client.OnRequest(func(r *request.Request) {
+		resp, rerr := confirmationResponse(r, confirmationInput, os.Stderr, term.IsTerminal(int(os.Stdin.Fd())))
+		var err error
+		if rerr != nil {
+			isErr = true
+			fmt.Fprintln(os.Stderr, "confirmation failed:", rerr.What())
+			err = client.SendResponseError(rerr)
+		} else {
+			err = client.SendResponse(resp)
+		}
+		if err != nil {
+			isErr = true
+			fmt.Fprintln(os.Stderr, "confirmation response failed:", err)
+			client.Disconnect()
+		}
+	})
 	streams := streamOutput{writer: os.Stdout, color: term.IsTerminal(int(os.Stdout.Fd()))}
 	reportStreamError := func(err error) {
 		if err != nil {
@@ -578,8 +597,17 @@ func splitArgs(s string) []string {
 	depth := 0
 	inDouble := false
 	inSingle := false
+	escaped := false
 	start := 0
 	for i, ch := range s {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' && inDouble {
+			escaped = true
+			continue
+		}
 		switch {
 		case ch == '"' && !inSingle:
 			inDouble = !inDouble

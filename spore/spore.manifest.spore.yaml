@@ -17,6 +17,27 @@ roles:
   - io
   - stream
 
-api: []
+api:
+  - name: io.confirm
+    description: Confirm an action in the calling terminal. Returns an error when stdin is not a terminal.
+    risk: standard
+    usage:
+      - io.confirm body="Do you want to proceed?" lines=[ "Reasons", "- reason A", "- reason B" ]
+    inputs:
+      - name: body
+        type: string
+        description: The message to display to the user.
+        required: true
+      - name: lines
+        type: array
+        description: Additional lines to display to the user.
+        required: false
+    outputs:
+      - name: yes
+        type: flag
+        description: Present when the user confirms the action.
+      - name: no
+        type: flag
+        description: Present when the user declines the action.
 topics: []
 permissions: []

@@ -24,7 +24,7 @@ const (
 	colorMagenta  = "\033[35m" // magenta
 	colorCyan     = "\033[36m"
 	colorDarkCyan = "\033[2;36m"
-	colorYellow   = "\033[93m" // bright yellow
+	colorAmber    = "\033[38;5;172m"
 	colorRed      = "\033[91m" // bright red
 )
 
@@ -95,7 +95,7 @@ func kindMeta(w *witness.Witness) (string, string) {
 	case w.Flag("spore.incoming"):
 		return colorGreen, "IN "
 	case w.Flag("spore.outgoing"):
-		return colorYellow, "OUT"
+		return colorAmber, "OUT"
 	case w.Flag("spore.event"):
 		return colorCyan, "EVT"
 	case w.Flag("spore.error"):
